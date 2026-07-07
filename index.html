@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="de" class="h-full bg-slate-50">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mein Lehrerzeugnis - Feedback für unseren Klassenlehrer</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            50: '#f0f9ff',
+                            100: '#e0f2fe',
+                            200: '#bae6fd',
+                            500: '#0ea5e9',
+                            600: '#0284c7',
+                            700: '#0369a1',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- FontAwesome Icons für ein schönes Design -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Confetti Library für den Abgabe-Effekt -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+</head>
+<body class="h-full flex flex-col font-sans text-slate-800 antialiased selection:bg-primary-200">
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase-Konfiguration aus Umgebungsvariablen oder Platzhaltern
+        const firebaseConfig = typeof __firebase_config !== 'undefined' 
+            ? JSON.parse(__firebase_config) 
+            : {
+                apiKey: "",
+                authDomain: "lehrerzeugnis-placeholder.firebaseapp.com",
+                projectId: "lehrerzeugnis-placeholder",
+                storageBucket: "lehrerzeugnis-placeholder.appspot.com",
+                messagingSenderId: "123456789",
+                appId: "1:123456789:web:abcdef"
+            };
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'lehrerzeugnis-nrw-6';
+        
+        // Initialisierung
+        let app, auth, db;
+        let isFirebaseActive = false;
+        let localData = []; // Fallback, falls kein echtes Firebase vorhanden ist
+
+        try {
+            if (firebaseConfig.apiKey) {
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+                isFirebaseActive = true;
+            }
+        } catch (e) {
+            console.warn("Firebase konnte nicht initialisiert werden (Evtl. Demo-Modus). Lokaler Speicher aktiv.", e);
+        }
+
+        // Globale Variablen für App-State
+        window.appState = {
+            view: 'student-form', // 'student-form' | 'success' | 'teacher-login' | 'teacher-dashboard'
+            user: null,
+            feedbacks: [],
+            categories: [
+                { id: 'erklaeren', title: '💡 Unterricht & Erklären', desc: 'Wie gut verstehst du neue Themen im Unterricht? Macht das Lernen Spaß?' },
+                { id: 'fairness', title: '⚖️ Fairness & Noten', desc: 'Fühlst du dich gerecht behandelt und fair bewertet?' },
+                { id: 'geduld', title: '🌱 Geduld & Freundlichkeit', desc: 'Wie geduldig bin ich, wenn du Fragen hast oder etwas nicht sofort verstehst?' },
+                { id: 'humor', title: '🎭 Humor & Klassenklima', desc: 'Lachen wir auch mal zusammen? Ist die Stimmung in der Klasse gut?' },
+                { id: 'hilfe', title: '🤝 Hilfsbereitschaft', desc: 'Bekommt man Hilfe, wenn man Sorgen, Streit oder Probleme hat?' },
+                { id: 'technik', title: '💻 Technik & iPads', desc: 'Wie gut klappt der Umgang mit Tablets, Apps und dem Smartboard im Unterricht? Helfe ich dir bei Technik-Fragen?' },
+                { id: 'style', title: '👔 Style & Outfits', desc: 'Wie cool, schick oder modern findest du meine Kleidung und mein Auftreten im Schulalltag?' },
+                { id: 'puenktlichkeit', title: '⏱️ Pünktlichkeit & Pausen', desc: 'Bin ich pünktlich zum Unterricht da und beende ich die Stunde rechtzeitig zur Pause?' }
+            ],
+            grades: [
+                { value: 1, label: '1 - Sehr gut', emoji: '😊' },
+                { value: 2, label: '2 - Gut', emoji: '🙂' },
+                { value: 3, label: '3 - Befriedigend', emoji: '😐' },
+                { value: 4, label: '4 - Ausreichend', emoji: '😕' },
+                { value: 5, label: '5 - Mangelhaft', emoji: '😟' },
+                { value: 6, label: '6 - Ungenügend', emoji: '😢' }
+            ],
+            teacherPin: '5858' // Aktualisierte PIN für den Lehrer-Zugang
+        };
+
+        // UI RENDERING ENGINE & ROUTING
+        function render() {
+            const root = document.getElementById('app-root');
+            root.innerHTML = '';
+
+            // Header einfügen
+            root.appendChild(createHeader());
+
+            // Hauptinhalt je nach View rendern
+            if (window.appState.view === 'student-form') {
+                root.appendChild(createStudentFormView());
+            } else if (window.appState.view === 'success') {
+                root.appendChild(createSuccessView());
+            } else if (window.appState.view === 'teacher-login') {
+                root.appendChild(createTeacherLoginView());
+            } else if (window.appState.view === 'teacher-dashboard') {
+                root.appendChild(createTeacherDashboardView());
+            }
+
+            // Footer
+            root.appendChild(createFooter());
+        }
+
+        // EVENT HANDLER & AKTIONEN
+        window.setView = function(newView) {
+            window.appState.view = newView;
+            render();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
+
+        // Authentifizierung & Daten-Streaming
+        async function setupAuthAndData() {
+            if (!isFirebaseActive) {
+                // Lade lokale Demo-Daten, wenn kein Firebase konfiguriert ist
+                const stored = localStorage.getItem('lehrerzeugnis_fallback_data');
+                localData = stored ? JSON.parse(stored) : getDemoData();
+                window.appState.feedbacks = localData;
+                render();
+                return;
+            }
+
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Auth fehlgeschlagen:", error);
+            }
+
+            onAuthStateChanged(auth, (user) => {
+                window.appState.user = user;
+                if (user) {
+                    const feedbacksRef = collection(db, 'artifacts', appId, 'public', 'data', 'feedbacks');
+                    
+                    onSnapshot(feedbacksRef, 
+                        (snapshot) => {
+                            const data = [];
+                            snapshot.forEach(doc => {
+                                data.push({ id: doc.id, ...doc.data() });
+                            });
+                            window.appState.feedbacks = data;
+                            render();
+                        }, 
+                        (error) => {
+                            console.error("Fehler beim Abrufen der Daten aus Firestore:", error);
+                            showNotification("Fehler beim Abrufen der Live-Daten. Verwende Offline-Modus.", "error");
+                        }
+                    );
+                }
+            });
+        }
+
+        // Abgabe absenden
+        window.submitReportCard = async function(event) {
+            event.preventDefault();
+            const form = event.target;
+            const data = {
+                timestamp: new Date().toISOString(),
+                ratings: {},
+                comments: {},
+                generalFeedback: form.general_feedback.value || ""
+            };
+
+            // Sammle die Bewertungen und Kommentare
+            let allGraded = true;
+            window.appState.categories.forEach(cat => {
+                const checkedRadio = form.querySelector(`input[name="grade_${cat.id}"]:checked`);
+                if (!checkedRadio) {
+                    allGraded = false;
+                } else {
+                    data.ratings[cat.id] = parseInt(checkedRadio.value);
+                }
+                data.comments[cat.id] = form[`comment_${cat.id}`].value || "";
+            });
+
+            if (!allGraded) {
+                showNotification("Bitte gib mir in jeder Kategorie eine Note! 📝", "warning");
+                return;
+            }
+
+            try {
+                if (isFirebaseActive && window.appState.user) {
+                    const feedbacksRef = collection(db, 'artifacts', appId, 'public', 'data', 'feedbacks');
+                    await addDoc(feedbacksRef, data);
+                } else {
+                    // Fallback
+                    localData.push({ id: 'local_' + Date.now(), ...data });
+                    localStorage.setItem('lehrerzeugnis_fallback_data', JSON.stringify(localData));
+                    window.appState.feedbacks = localData;
+                }
+
+                // Erfolgs-Effekt & Viewwechsel
+                window.setView('success');
+                setTimeout(() => {
+                    confetti({
+                        particleCount: 150,
+                        spread: 80,
+                        origin: { y: 0.6 }
+                    });
+                }, 100);
+            } catch (e) {
+                console.error("Fehler beim Speichern:", e);
+                showNotification("Es gab ein Problem beim Speichern. Bitte versuche es noch einmal.", "error");
+            }
+        };
+
+        // Löschen einzelner Feedbacks (für den Lehrer)
+        window.deleteFeedback = async function(id) {
+            const confirmed = await showConfirmModal("Möchtest du dieses Zeugnis wirklich dauerhaft löschen? Diese Aktion kann nicht rückgängig gemacht werden.");
+            if (!confirmed) return;
+
+            try {
+                if (isFirebaseActive && window.appState.user) {
+                    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'feedbacks', id));
+                    showNotification("Feedback erfolgreich gelöscht.", "success");
+                } else {
+                    localData = localData.filter(item => item.id !== id);
+                    localStorage.setItem('lehrerzeugnis_fallback_data', JSON.stringify(localData));
+                    window.appState.feedbacks = localData;
+                    showNotification("Lokales Feedback gelöscht.", "success");
+                    render();
+                }
+            } catch (e) {
+                console.error("Fehler beim Löschen:", e);
+                showNotification("Löschen fehlgeschlagen.", "error");
+            }
+        };
+
+        // Alles zurücksetzen
+        window.resetAllFeedbacks = async function() {
+            const confirmed = await showConfirmModal("Möchtest du wirklich ALLE Zeugnisse löschen? Damit setzt du das gesamte Feedback zurück!");
+            if (!confirmed) return;
+
+            try {
+                if (isFirebaseActive && window.appState.user) {
+                    const deletePromises = window.appState.feedbacks.map(f => 
+                        deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'feedbacks', f.id))
+                    );
+                    await Promise.all(deletePromises);
+                    showNotification("Alle Feedbacks gelöscht.", "success");
+                } else {
+                    localData = [];
+                    localStorage.setItem('lehrerzeugnis_fallback_data', JSON.stringify(localData));
+                    window.appState.feedbacks = localData;
+                    showNotification("Alle lokalen Daten zurückgesetzt.", "success");
+                    render();
+                }
+            } catch (e) {
+                console.error("Fehler beim Zurücksetzen:", e);
+                showNotification("Zurücksetzen fehlgeschlagen.", "error");
+            }
+        };
+
+        // Hilfsfunktion: Custom Modal statt alert/confirm
+        function showConfirmModal(text) {
+            return new Promise((resolve) => {
+                const backdrop = document.createElement('div');
+                backdrop.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50';
+                
+                const card = document.createElement('div');
+                card.className = 'bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-100';
+                card.innerHTML = `
+                    <div class="flex items-center gap-3 text-red-600 mb-4">
+                        <div class="p-2 bg-red-100 rounded-full text-red-600">
+                            <i class="fa-solid fa-triangle-exclamation text-xl"></i>
+                        </div>
+                        <h3 class="text-lg font-bold text-slate-900">Bist du sicher?</h3>
+                    </div>
+                    <p class="text-slate-600 mb-6 leading-relaxed">${text}</p>
+                    <div class="flex justify-end gap-3">
+                        <button id="confirm-cancel" class="px-4 py-2 border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-50 transition font-medium">Abbrechen</button>
+                        <button id="confirm-yes" class="px-4 py-2 bg-red-600 text-white rounded-xl hover:bg-red-700 transition font-medium">Ja, löschen</button>
+                    </div>
+                `;
+                backdrop.appendChild(card);
+                document.body.appendChild(backdrop);
+
+                backdrop.querySelector('#confirm-cancel').onclick = () => {
+                    backdrop.remove();
+                    resolve(false);
+                };
+                backdrop.querySelector('#confirm-yes').onclick = () => {
+                    backdrop.remove();
+                    resolve(true);
+                };
+            });
+        }
+
+        // Notification System
+        function showNotification(message, type = 'info') {
+            const container = document.getElementById('notification-container') || createNotificationContainer();
+            const notification = document.createElement('div');
+            
+            const colors = {
+                success: 'bg-emerald-500 text-white',
+                error: 'bg-red-500 text-white',
+                warning: 'bg-amber-500 text-white',
+                info: 'bg-primary-600 text-white'
+            };
+
+            const icons = {
+                success: 'fa-check-circle',
+                error: 'fa-times-circle',
+                warning: 'fa-exclamation-triangle',
+                info: 'fa-info-circle'
+            };
+
+            notification.className = `flex items-center gap-3 px-5 py-4 rounded-xl shadow-lg ${colors[type]} transform translate-y-2 opacity-0 transition-all duration-300 max-w-md w-full border border-white/10`;
+            notification.innerHTML = `
+                <i class="fa-solid ${icons[type]} text-xl"></i>
+                <div class="font-medium flex-1">${message}</div>
+                <button class="opacity-70 hover:opacity-100" onclick="this.parentElement.remove()"><i class="fa-solid fa-xmark"></i></button>
+            `;
+
+            container.appendChild(notification);
+            
+            // Einblenden
+            setTimeout(() => {
+                notification.classList.remove('translate-y-2', 'opacity-0');
+            }, 10);
+
+            // Ausblenden nach 4s
+            setTimeout(() => {
+                notification.classList.add('opacity-0', 'translate-y-[-10px]');
+                setTimeout(() => notification.remove(), 300);
+            }, 4000);
+        }
+
+        function createNotificationContainer() {
+            const container = document.createElement('div');
+            container.id = 'notification-container';
+            container.className = 'fixed top-4 right-4 z-50 flex flex-col gap-2 w-full max-w-sm px-4';
+            document.body.appendChild(container);
+            return container;
+        }
+
+        // UI-KOMPONENTEN
+        function createHeader() {
+            const header = document.createElement('header');
+            header.className = 'bg-white border-b border-slate-100 sticky top-0 z-30 shadow-sm';
+            
+            const isTeacherActive = window.appState.view === 'teacher-dashboard' || window.appState.view === 'teacher-login';
+
+            header.innerHTML = `
+                <div class="max-w-4xl mx-auto px-4 py-4 flex justify-between items-center">
+                    <div class="flex items-center gap-3 cursor-pointer" onclick="setView('student-form')">
+                        <div class="bg-primary-500 text-white p-2.5 rounded-xl flex items-center justify-center shadow-md shadow-primary-500/20">
+                            <i class="fa-solid fa-graduation-cap text-lg md:text-xl"></i>
+                        </div>
+                        <div>
+                            <h1 class="text-lg md:text-xl font-bold tracking-tight text-slate-950">Lehrerzeugnis</h1>
+                            <p class="text-xs text-slate-500 font-medium">Gesamtschule Klasse 6</p>
+                        </div>
+                    </div>
+                    <div>
+                        ${isTeacherActive ? `
+                            <button onclick="setView('student-form')" class="flex items-center gap-2 px-3.5 py-1.5 md:px-4 md:py-2 text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition duration-150">
+                                <i class="fa-solid fa-user-pen"></i> <span class="hidden sm:inline">Schüler-Ansicht</span>
+                            </button>
+                        ` : `
+                            <button onclick="setView('teacher-login')" class="flex items-center gap-2 px-3.5 py-1.5 md:px-4 md:py-2 text-sm bg-primary-50 hover:bg-primary-100 text-primary-700 font-semibold rounded-xl transition duration-150">
+                                <i class="fa-solid fa-lock"></i> <span class="hidden sm:inline">Lehrer-Bereich</span>
+                            </button>
+                        `}
+                    </div>
+                </div>
+            `;
+            return header;
+        }
+
+        function createFooter() {
+            const footer = document.createElement('footer');
+            footer.className = 'bg-white border-t border-slate-100 py-6 mt-auto text-center text-xs text-slate-400 font-medium';
+            footer.innerHTML = `
+                <div class="max-w-4xl mx-auto px-4">
+                    <p class="mb-1"><i class="fa-solid fa-shield-halved"></i> 100% Anonym & sicher. Keine Speicherung persönlicher Daten.</p>
+                    <p>© ${new Date().getFullYear()} Feedback-Portal für Lehrerinnen und Lehrer. Mit ❤️ gemacht.</p>
+                </div>
+            `;
+            return footer;
+        }
+
+        // SCHÜLER-FORMULAR
+        function createStudentFormView() {
+            const container = document.createElement('main');
+            container.className = 'flex-1 max-w-3xl w-full mx-auto px-4 py-8';
+
+            const introCard = document.createElement('div');
+            introCard.className = 'bg-gradient-to-br from-primary-500 to-primary-700 text-white rounded-3xl p-6 md:p-8 shadow-xl mb-8 relative overflow-hidden';
+            introCard.innerHTML = `
+                <div class="absolute -right-10 -bottom-10 opacity-10 text-[180px] pointer-events-none">
+                    <i class="fa-solid fa-school"></i>
+                </div>
+                <div class="relative z-10">
+                    <span class="bg-white/20 text-white text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full mb-3 inline-block">Ehrlich & anonym</span>
+                    <h2 class="text-2xl md:text-3xl font-black mb-3">Schreib mir mein Zeugnis! 📝</h2>
+                    <p class="text-sm md:text-base text-primary-100 leading-relaxed max-w-xl">
+                        Liebe Schülerinnen und Schüler, bald bekommt ihr eure Zeugnisse. Jetzt habt ihr die Chance, mir ein Zeugnis auszustellen! 
+                        Bitte bewertet mich fair und ehrlich. Ich möchte wissen, was ich schon gut mache und was ich noch verbessern kann. Niemand sieht, wer was geschrieben hat!
+                    </p>
+                </div>
+            `;
+            container.appendChild(introCard);
+
+            const form = document.createElement('form');
+            form.onsubmit = window.submitReportCard;
+            form.className = 'space-y-6';
+
+            // Kategorien hinzufügen
+            window.appState.categories.forEach((cat, index) => {
+                const catCard = document.createElement('div');
+                catCard.className = 'bg-white rounded-2xl p-5 md:p-6 shadow-sm border border-slate-100/80 hover:border-slate-200 transition duration-150';
+                
+                let gradeOptionsHtml = '';
+                window.appState.grades.forEach(g => {
+                    gradeOptionsHtml += `
+                        <label class="flex flex-col items-center gap-2 cursor-pointer p-2.5 rounded-xl border border-slate-100 hover:bg-slate-50 transition active:scale-95 group relative">
+                            <input type="radio" name="grade_${cat.id}" value="${g.value}" required class="sr-only peer">
+                            <span class="text-2xl md:text-3xl filter saturate-50 group-hover:saturate-100 peer-checked:saturate-100 peer-checked:scale-110 transition duration-150">${g.emoji}</span>
+                            <span class="text-[10px] md:text-xs font-bold text-slate-500 peer-checked:text-primary-600 transition duration-150">${g.value}</span>
+                            
+                            <!-- Markierungs-Ring -->
+                            <div class="absolute inset-0 border-2 border-transparent peer-checked:border-primary-500 rounded-xl pointer-events-none transition duration-150"></div>
+                            
+                            <!-- Tooltip -->
+                            <span class="absolute -top-8 bg-slate-800 text-white text-[10px] py-1 px-2 rounded opacity-0 pointer-events-none transition group-hover:opacity-100 whitespace-nowrap z-10">${g.label}</span>
+                        </label>
+                    `;
+                });
+
+                catCard.innerHTML = `
+                    <div class="flex items-start gap-4 mb-4">
+                        <div class="flex-1">
+                            <h3 class="text-base md:text-lg font-bold text-slate-900">${cat.title}</h3>
+                            <p class="text-xs md:text-sm text-slate-500 leading-normal mt-0.5">${cat.desc}</p>
+                        </div>
+                    </div>
+                    
+                    <!-- Notenauswahl -->
+                    <div class="mb-4">
+                        <span class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2.5">Deine Note:</span>
+                        <div class="grid grid-cols-6 gap-2 sm:gap-3">
+                            ${gradeOptionsHtml}
+                        </div>
+                    </div>
+
+                    <!-- Kommentar-Eingabe -->
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5" for="comment_${cat.id}">Deine Begründung oder Tipps (optional):</label>
+                        <textarea 
+                            id="comment_${cat.id}"
+                            name="comment_${cat.id}" 
+                            rows="2" 
+                            maxlength="300"
+                            placeholder="Schreib mir hier, warum du diese Note gegeben hast oder was ich besser machen kann..." 
+                            class="w-full text-sm p-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 placeholder-slate-400 bg-slate-50/50 resize-y transition duration-150"
+                        ></textarea>
+                    </div>
+                `;
+                form.appendChild(catCard);
+            });
+
+            // Abschließendes Gesamt-Feedback
+            const generalCard = document.createElement('div');
+            generalCard.className = 'bg-white rounded-2xl p-5 md:p-6 shadow-sm border border-slate-100/80';
+            generalCard.innerHTML = `
+                <div class="flex items-center gap-3 mb-3">
+                    <div class="bg-primary-50 text-primary-500 w-8 h-8 rounded-lg flex items-center justify-center">
+                        <i class="fa-regular fa-comment-dots text-lg"></i>
+                    </div>
+                    <h3 class="text-base md:text-lg font-bold text-slate-900">Was ich dir noch sagen wollte (Lob, Wünsche, Ideen)</h3>
+                </div>
+                <p class="text-xs text-slate-500 mb-3">Gibt es sonst noch etwas, das dir auf dem Herzen liegt? Hier kannst du alles aufschreiben, was in keine andere Kategorie gepasst hat.</p>
+                <textarea 
+                    name="general_feedback" 
+                    rows="4" 
+                    placeholder="Lieber Herr Lehrer, ich finde super, dass... / Ich wünsche mir für nächstes Schuljahr, dass..." 
+                    class="w-full text-sm p-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 placeholder-slate-400 bg-slate-50/50 resize-y transition duration-150"
+                ></textarea>
+            `;
+            form.appendChild(generalCard);
+
+            // Senden-Button
+            const submitBtnContainer = document.createElement('div');
+            submitBtnContainer.className = 'flex flex-col items-center gap-2 pt-4';
+            submitBtnContainer.innerHTML = `
+                <button type="submit" class="w-full sm:w-auto px-10 py-4 bg-primary-500 hover:bg-primary-600 active:scale-[0.98] text-white font-black text-lg rounded-2xl shadow-xl shadow-primary-500/25 transition duration-150 flex items-center justify-center gap-3">
+                    <i class="fa-solid fa-paper-plane"></i> Zeugnis abschicken!
+                </button>
+                <span class="text-xs text-slate-400"><i class="fa-solid fa-lock text-[10px]"></i> Sobald du auf Abschicken klickst, wird dein Feedback anonym gespeichert.</span>
+            `;
+            form.appendChild(submitBtnContainer);
+
+            container.appendChild(form);
+            return container;
+        }
+
+        // ERFOLGS-ANSICHT (NACH DEM ABSENDEN)
+        function createSuccessView() {
+            const container = document.createElement('main');
+            container.className = 'flex-1 max-w-md w-full mx-auto px-4 py-16 flex flex-col items-center justify-center text-center';
+            
+            container.innerHTML = `
+                <div class="bg-emerald-50 text-emerald-500 w-24 h-24 rounded-full flex items-center justify-center text-4xl shadow-lg shadow-emerald-500/10 mb-6 animate-bounce">
+                    <i class="fa-solid fa-check"></i>
+                </div>
+                <h2 class="text-2xl md:text-3xl font-black text-slate-900 mb-3">Vielen Dank für dein Feedback! 🎉</h2>
+                <p class="text-sm md:text-base text-slate-600 leading-relaxed mb-8">
+                    Dein Zeugnis wurde sicher und anonym an mich übertragen. Ich werde mir deine Noten und Tipps aufmerksam durchlesen. Du hast mir sehr geholfen!
+                </p>
+                <div class="space-y-3 w-full">
+                    <button onclick="setView('student-form')" class="w-full px-6 py-3 border-2 border-primary-500 text-primary-500 hover:bg-primary-50 font-bold rounded-xl transition duration-150">
+                        <i class="fa-solid fa-rotate-left mr-2"></i> Noch ein Zeugnis schreiben
+                    </button>
+                </div>
+            `;
+            return container;
+        }
+
+        // LEHRER LOGIN (PIN-EINGABE)
+        function createTeacherLoginView() {
+            const container = document.createElement('main');
+            container.className = 'flex-1 max-w-md w-full mx-auto px-4 py-16 flex flex-col justify-center';
+
+            const card = document.createElement('div');
+            card.className = 'bg-white rounded-3xl p-6 md:p-8 shadow-lg border border-slate-100';
+            
+            card.innerHTML = `
+                <div class="text-center mb-6">
+                    <div class="bg-slate-100 text-slate-600 w-16 h-16 rounded-2xl flex items-center justify-center text-2xl mx-auto mb-4">
+                        <i class="fa-solid fa-lock"></i>
+                    </div>
+                    <h2 class="text-xl font-bold text-slate-900">Lehrer-Bereich aufrufen</h2>
+                    <p class="text-xs text-slate-500 mt-1">Geben Sie Ihre PIN ein, um die Auswertung der Schülerzeugnisse zu sehen.</p>
+                </div>
+                <form id="login-form" class="space-y-4">
+                    <div>
+                        <label for="pin-input" class="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Sicherheits-PIN:</label>
+                        <input 
+                            type="password" 
+                            id="pin-input" 
+                            placeholder="••••" 
+                            class="w-full text-center text-lg tracking-widest font-black p-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+                            required
+                        >
+                    </div>
+                    <button type="submit" class="w-full py-3 bg-primary-500 hover:bg-primary-600 text-white font-bold rounded-xl transition duration-150 flex items-center justify-center gap-2">
+                        Einloggen <i class="fa-solid fa-arrow-right"></i>
+                    </button>
+                </form>
+            `;
+
+            const form = card.querySelector('#login-form');
+            form.onsubmit = (e) => {
+                e.preventDefault();
+                const pin = form.querySelector('#pin-input').value;
+                if (pin === window.appState.teacherPin) {
+                    window.setView('teacher-dashboard');
+                } else {
+                    showNotification("Falsche PIN! Bitte versuchen Sie es erneut.", "error");
+                }
+            };
+
+            container.appendChild(card);
+            return container;
+        }
+
+        // LEHRER DASHBOARD
+        function createTeacherDashboardView() {
+            const container = document.createElement('main');
+            container.className = 'flex-1 max-w-4xl w-full mx-auto px-4 py-8';
+
+            const feedbacks = window.appState.feedbacks;
+            const count = feedbacks.length;
+
+            // Header des Dashboards
+            const dashHeader = document.createElement('div');
+            dashHeader.className = 'flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8';
+            dashHeader.innerHTML = `
+                <div>
+                    <h2 class="text-2xl font-black text-slate-900">Auswertung: Mein Lehrerzeugnis</h2>
+                    <p class="text-sm text-slate-500 mt-1">Hier sehen Sie das Feedback Ihrer 6. Klasse.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="window.resetAllFeedbacks()" class="px-3.5 py-2 text-xs bg-red-50 hover:bg-red-100 text-red-600 font-bold rounded-xl transition flex items-center gap-1.5" ${count === 0 ? 'disabled class="opacity-50"' : ''}>
+                        <i class="fa-solid fa-trash-can"></i> Alle löschen
+                    </button>
+                </div>
+            `;
+            container.appendChild(dashHeader);
+
+            if (count === 0) {
+                const emptyState = document.createElement('div');
+                emptyState.className = 'bg-white rounded-3xl p-12 text-center border border-slate-100';
+                emptyState.innerHTML = `
+                    <div class="text-5xl mb-4">📭</div>
+                    <h3 class="text-lg font-bold text-slate-800">Noch keine Abgaben</h3>
+                    <p class="text-sm text-slate-500 mt-1 max-w-sm mx-auto">Sobald die Schüler das Online-Formular absenden, erscheinen die Ergebnisse hier in Echtzeit.</p>
+                `;
+                container.appendChild(emptyState);
+                return container;
+            }
+
+            // Statistiken berechnen
+            const averages = {};
+            let totalGradeSum = 0;
+            let totalGradesCount = 0;
+
+            window.appState.categories.forEach(cat => {
+                let catSum = 0;
+                let catCount = 0;
+                feedbacks.forEach(f => {
+                    if (f.ratings && f.ratings[cat.id]) {
+                        catSum += f.ratings[cat.id];
+                        catCount++;
+                        totalGradeSum += f.ratings[cat.id];
+                        totalGradesCount++;
+                    }
+                });
+                averages[cat.id] = catCount > 0 ? (catSum / catCount).toFixed(2) : 'N/A';
+            });
+
+            const overallGPA = totalGradesCount > 0 ? (totalGradeSum / totalGradesCount).toFixed(2) : 'N/A';
+
+            // Top KPI Cards
+            const kpiGrid = document.createElement('div');
+            kpiGrid.className = 'grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8';
+            kpiGrid.innerHTML = `
+                <div class="bg-white rounded-2xl p-5 border border-slate-100 flex items-center gap-4 shadow-sm">
+                    <div class="bg-primary-50 text-primary-500 w-12 h-12 rounded-xl flex items-center justify-center text-xl">
+                        <i class="fa-solid fa-clipboard-list"></i>
+                    </div>
+                    <div>
+                        <span class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Abgebene Zeugnisse</span>
+                        <span class="text-2xl font-black text-slate-900">${count} Schüler</span>
+                    </div>
+                </div>
+                <div class="bg-white rounded-2xl p-5 border border-slate-100 flex items-center gap-4 shadow-sm">
+                    <div class="bg-emerald-50 text-emerald-500 w-12 h-12 rounded-xl flex items-center justify-center text-xl">
+                        <i class="fa-solid fa-star-half-stroke"></i>
+                    </div>
+                    <div>
+                        <span class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">Gesamtnote (Ø)</span>
+                        <span class="text-2xl font-black text-slate-900">${overallGPA} <span class="text-sm font-medium text-slate-500">(${getGradeName(parseFloat(overallGPA))})</span></span>
+                    </div>
+                </div>
+            `;
+            container.appendChild(kpiGrid);
+
+            // Kategorie-Detail-Schnitt
+            const breakdownSection = document.createElement('div');
+            breakdownSection.className = 'bg-white rounded-3xl p-6 border border-slate-100 shadow-sm mb-8';
+            
+            let catBarsHtml = '';
+            window.appState.categories.forEach(cat => {
+                const avg = parseFloat(averages[cat.id]);
+                const percentage = avg ? ((6 - avg) / 5) * 100 : 0; // 1 = 100%, 6 = 0%
+                
+                let barColor = 'bg-emerald-500';
+                if (avg > 2.5 && avg <= 4.0) barColor = 'bg-amber-400';
+                if (avg > 4.0) barColor = 'bg-rose-500';
+
+                catBarsHtml += `
+                    <div class="space-y-2">
+                        <div class="flex justify-between items-center text-sm">
+                            <div>
+                                <span class="font-bold text-slate-800">${cat.title}</span>
+                            </div>
+                            <div class="font-black text-slate-900 bg-slate-50 px-2 py-1 rounded">
+                                Ø ${averages[cat.id]}
+                            </div>
+                        </div>
+                        <div class="w-full bg-slate-100 h-3.5 rounded-full overflow-hidden">
+                            <div class="${barColor} h-full rounded-full transition-all duration-500" style="width: ${percentage}%"></div>
+                        </div>
+                    </div>
+                `;
+            });
+
+            breakdownSection.innerHTML = `
+                <h3 class="text-lg font-bold text-slate-900 mb-4"><i class="fa-solid fa-chart-bar mr-1.5 text-primary-500"></i> Notenschnitt nach Kategorien</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    ${catBarsHtml}
+                </div>
+            `;
+            container.appendChild(breakdownSection);
+
+            // Tab-Navigation für Kommentare vs. Einzelzeugnisse
+            const listSection = document.createElement('div');
+            listSection.className = 'space-y-6';
+            
+            const listHeader = document.createElement('div');
+            listHeader.className = 'flex items-center justify-between border-b border-slate-200 pb-3';
+            listHeader.innerHTML = `
+                <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <i class="fa-regular fa-folder-open text-primary-500"></i> Einzelne Zeugnisse (${count})
+                </h3>
+            `;
+            listSection.appendChild(listHeader);
+
+            // Einzelne Zeugnisse als Kacheln
+            feedbacks.forEach((f, idx) => {
+                const card = document.createElement('div');
+                card.className = 'bg-white rounded-2xl border border-slate-100 p-5 shadow-sm space-y-4 relative overflow-hidden';
+                
+                let dateStr = "Unbekanntes Datum";
+                if (f.timestamp) {
+                    const d = new Date(f.timestamp);
+                    dateStr = d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+                }
+
+                let catGradesHtml = '';
+                window.appState.categories.forEach(cat => {
+                    const gradeVal = f.ratings ? f.ratings[cat.id] : null;
+                    const commentVal = f.comments ? f.comments[cat.id] : "";
+                    const emoji = window.appState.grades.find(g => g.value === gradeVal)?.emoji || '❓';
+
+                    if (gradeVal) {
+                        catGradesHtml += `
+                            <div class="p-3 bg-slate-50 rounded-xl space-y-1">
+                                <div class="flex justify-between items-center">
+                                    <span class="text-xs font-bold text-slate-700">${cat.title}</span>
+                                    <span class="text-sm font-black text-primary-600 bg-white shadow-sm px-1.5 py-0.5 rounded border border-slate-100">${emoji} ${gradeVal}</span>
+                                </div>
+                                ${commentVal ? `<p class="text-xs text-slate-500 italic pt-1 leading-relaxed border-t border-slate-100/50 mt-1">"${commentVal}"</p>` : ''}
+                            </div>
+                        `;
+                    }
+                });
+
+                card.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <span class="text-xs font-semibold bg-primary-50 text-primary-600 px-2 py-1 rounded-md">Zeugnis #${count - idx}</span>
+                            <span class="text-xs text-slate-400 ml-2">${dateStr}</span>
+                        </div>
+                        <button onclick="window.deleteFeedback('${f.id}')" class="text-slate-300 hover:text-red-500 transition p-1" title="Dieses Zeugnis löschen">
+                            <i class="fa-solid fa-trash-can text-sm"></i>
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                        ${catGradesHtml}
+                    </div>
+
+                    ${f.generalFeedback ? `
+                        <div class="p-4 bg-primary-50/50 rounded-xl border border-primary-100/40">
+                            <span class="block text-xs font-bold text-primary-700 uppercase tracking-wider mb-1"><i class="fa-regular fa-comment-dots"></i> Zusätzliches Feedback & Wünsche:</span>
+                            <p class="text-sm text-slate-700 font-medium leading-relaxed italic">"${f.generalFeedback}"</p>
+                        </div>
+                    ` : ''}
+                `;
+                listSection.appendChild(card);
+            });
+
+            container.appendChild(listSection);
+            return container;
+        }
+
+        function getGradeName(grade) {
+            if (grade <= 1.5) return 'Sehr gut';
+            if (grade <= 2.5) return 'Gut';
+            if (grade <= 3.5) return 'Befriedigend';
+            if (grade <= 4.5) return 'Ausreichend';
+            if (grade <= 5.5) return 'Mangelhaft';
+            return 'Ungenügend';
+        }
+
+        // Aktualisierte Demo-Daten mit "Style" & "Pünktlichkeit" Fokus
+        function getDemoData() {
+            return [
+                {
+                    id: "demo1",
+                    timestamp: new Date(Date.now() - 3600000 * 2).toISOString(),
+                    ratings: { erklaeren: 2, fairness: 1, geduld: 2, humor: 1, hilfe: 1, technik: 1, style: 1, puenktlichkeit: 2 },
+                    comments: { 
+                        erklaeren: "Die Experimente in Naturwissenschaften sind immer toll!",
+                        technik: "Es ist super, dass wir so oft die iPads für Gruppenarbeiten nutzen dürfen!",
+                        style: "Sie haben immer voll die coolen Sneaker an!" 
+                    },
+                    generalFeedback: "Sie sind ein toller Klassenlehrer! Ich freue mich auf das nächste Schuljahr."
+                },
+                {
+                    id: "demo2",
+                    timestamp: new Date(Date.now() - 3600000 * 5).toISOString(),
+                    ratings: { erklaeren: 3, fairness: 3, geduld: 4, humor: 2, hilfe: 2, technik: 2, style: 2, puenktlichkeit: 1 },
+                    comments: { 
+                        geduld: "Manchmal werden Sie etwas laut, wenn es unruhig ist, aber wir sind ja auch laut.",
+                        technik: "Wenn die iPads oder das Internet mal spinnen, helfen Sie uns immer direkt weiter.",
+                        puenktlichkeit: "Sie fangen immer genau pünktlich an, das ist gut. Und wir dürfen pünktlich in die Pause."
+                    },
+                    generalFeedback: "Mir macht der Unterricht meistens Spaß. Danke, dass Sie uns bei dem Streit auf dem Schulhof geholfen haben."
+                }
+            ];
+        }
+
+        window.addEventListener('DOMContentLoaded', async () => {
+            await setupAuthAndData();
+            render();
+        });
+    </script>
+
+    <!-- Hier wird die dynamische App gerendert -->
+    <div id="app-root" class="flex-1 flex flex-col">
+        <!-- Lade-Indikator beim Start -->
+        <div class="flex-1 flex flex-col items-center justify-center p-8 text-center">
+            <div class="w-12 h-12 border-4 border-primary-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+            <p class="text-slate-500 font-medium">Lade Feedback-System...</p>
+        </div>
+    </div>
+
+</body>
+</html>
